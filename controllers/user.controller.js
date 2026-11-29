@@ -2,6 +2,10 @@ import Listing from "../models/listing.model.js";
 import User from "../models/user.model.js";
 import { errorHandler } from "../utils/error.js";
 import bcryptjs from "bcryptjs";
+import { IncomingForm } from "formidable";
+
+// const cloudinary = require("../config/cloudinary");
+import cloudinary from "../config/cloudinary.js";
 
 export const test = (req, res) => {
   res.json({
@@ -10,6 +14,85 @@ export const test = (req, res) => {
 };
 
 export const updateUser = async (req, res, next) => {
+  if (req.user.id !== req.params.id) {
+    return next(errorHandler(401, "You can only update your own account!"));
+  }
+
+  try {
+    const form = new IncomingForm({
+      multiples: true,
+      keepExtensions: true,
+    });
+
+    form.parse(req, async (err, fields, files) => {
+      try {
+        if (err) {
+          return res.status(400).json({
+            success: false,
+            message: "Error parsing form data.",
+          });
+        }
+
+        // Prepare update object
+        const updateData = {};
+
+        // Dynamically map text fields
+        Object.keys(fields).forEach((key) => {
+          if (fields[key]?.[0] !== undefined) {
+            updateData[key] = fields[key][0];
+          }
+        });
+
+        // Upload avatar if provided
+        if (files.image) {
+          const photo = Array.isArray(files.image)
+            ? files.image[0]
+            : files.image;
+
+          const result = await cloudinary.uploader.upload(photo.filepath, {
+            folder: "users",
+            public_id:
+              Date.now() + "_" + photo.originalFilename.split(" ").join("_"),
+          });
+
+          updateData.avatar = result.secure_url;
+        }
+
+        // Hash password only if provided
+        if (updateData.password) {
+          updateData.password = bcryptjs.hashSync(updateData.password, 10);
+        }
+
+        // Update user
+        const updatedUser = await User.findByIdAndUpdate(
+          req.params.id,
+          {
+            $set: updateData,
+          },
+          {
+            new: true,
+            runValidators: true,
+          },
+        ).select("-password");
+
+        if (!updatedUser) {
+          return res.status(404).json({
+            success: false,
+            message: "User not found!",
+          });
+        }
+
+        return res.status(200).json(updatedUser);
+      } catch (error) {
+        next(error);
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateUser_Orig = async (req, res, next) => {
   if (req.user.id !== req.params.id)
     return next(errorHandler(401, "You can only update your own account!"));
   try {
@@ -26,7 +109,7 @@ export const updateUser = async (req, res, next) => {
           avatar: req.body.avatar,
         },
       },
-      { new: true }
+      { new: true },
     );
 
     const { password, ...rest } = updatedUser._doc;
